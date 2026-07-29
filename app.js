@@ -15,19 +15,17 @@ let db = null;
 const initializeDBAndServer = async () =>{
    try{
        db = await open({
-         filename:dbPath,
-         driver:sqlite3.Database
+          filename:dbPath,
+          driver:sqlite3.Database
        })
 
        await db.run(`CREATE TABLE IF NOT EXISTS foods (id INTEGER PRIMARY KEY ,dish_name VARCHAR(250),dish_description TEXT,dish_url TEXT,rating VARCHAR(50));`)
        await db.run(`CREATE TABLE IF NOT EXISTS restaurant (id INTEGER PRIMARY KEY ,place_name VARCHAR(250),place_description TEXT,place_url TEXT,restaurant_rating VARCHAR(50));`)
        await db.run(`CREATE TABLE IF NOT EXISTS popularfood (id INTEGER PRIMARY KEY ,foodsnack VARCHAR(250),foodsnack_url TEXT);`)
-       await db.run(`CREATE TABLE IF NOT EXISTS user (id INTEGER PRIMARY KEY ,username VARCHAR(300),password TEXT);`)
+       await db.run(`CREATE TABLE IF NOT EXISTS user (id TEXT PRIMARY KEY ,username VARCHAR(300),password TEXT,latitude REAL,longitude REAL,address TEXT,location_updated_at TEXT);`)
        await db.run(`CREATE TABLE IF NOT EXISTS fooditem (id INTEGER PRIMARY KEY ,fooditemimage1 TEXT,fooditemimage2 TEXT,fooditemimage3 TEXT,fooditemimage4 TEXT,title VARCHAR(300),description VARCHAR(400),price INTEGER,cr TEXT);`)
        await db.run(`CREATE TABLE IF NOT EXISTS dineout (id INTEGER PRIMARY KEY ,fooditemimage1 TEXT,fooditemimage2 TEXT,fooditemimage3 TEXT,fooditemimage4 TEXT,title VARCHAR(300),description VARCHAR(400),price INTEGER,cr TEXT);`)
        await db.run(`CREATE TABLE IF NOT EXISTS similaritems (id INTEGER PRIMARY KEY,foodimage TEXT,title VARCHAR(300), description TEXT,price VARCHAR(200),discountedprice VARCHAR(200));`)
-
-
 
        app.listen(5000,()=>console.log(`Server is Started And Running At Port ${5000}`))
 
@@ -71,7 +69,7 @@ app.post("/signup", async (request,response)=>{
     const insertUser = `INSERT INTO user (username,password) VALUES ('${username}','${hashedPassword}');` 
 
     await db.run(insertUser) 
-    response.send("user successfully created")
+    response.send({success: "user successfully created"})
     }
 })
 
@@ -81,6 +79,7 @@ app.post('/food-item',async (request,response)=>{
     await db.run(insertQry)
     response.send("fooditem inserted successfull!!! order and eat it")
 })
+
 app.post("/dine-out",async (request,response)=>{
     const {fooditemimage1,fooditemimage2,fooditemimage3,fooditemimage4,title,description,price,cr} = request.body
     const insertq = `INSERT INTO dineout (fooditemimage1,fooditemimage2,fooditemimage3,fooditemimage4,title,description,price,cr) VALUES ('${fooditemimage1}','${fooditemimage2}','${fooditemimage3}','${fooditemimage4}','${title}','${description}',${price},'${cr}');`
@@ -104,6 +103,7 @@ app.post("/restaurant/",async (request,response)=>{
     response.status(201)
     response.send("restaurant rows created successfully")
 })
+
 app.post("/foodsnack/",async (request,response)=>{
     const {foodsnack,foodsnack_url} = request.body
 
@@ -117,23 +117,122 @@ app.post('/similaritems',async (request,response) =>{
     const similaritemQuery = `INSERT INTO similaritems (foodimage,title,description,price,discountedprice) VALUES ('${foodimage}','${title}','${description}','${price}','${discountedprice}');`
     await db.run(similaritemQuery) 
     response.send('similaritem inserted successfully')
-
 })
+
+//location
+app.post("/update-location", authenticateToken, async (request, response) => {
+    const {latitude, longitude, address } = request.body
+    const { username } = request
+
+    if (latitude === undefined || longitude === undefined) {
+        response.status(400)
+        return response.send("latitude and longitude are required")
+    }
+
+    const updateQuery = `UPDATE user SET latitude = ?, longitude = ?, address = ?, location_updated_at = ? WHERE username = ?;`
+    await db.run(updateQuery, [latitude, longitude, address || null, new Date().toISOString(), username])
+
+    response.status(200)
+    response.send("location updated successfully")
+})
+
+
+app.get("/location", authenticateToken, async (request, response) => {
+    const { username } = request
+    const getLocation = `SELECT latitude, longitude, address, location_updated_at FROM user WHERE username = ?;`
+    const location = await db.get(getLocation, [username])
+
+    if (!location || location.latitude === null) {
+        response.status(404)
+        return response.send("no location set yet")
+    }
+
+    response.status(200)
+    response.send(location)
+})
+
 app.get("/food",authenticateToken,async (request,response)=>{
-    const selectQuery = 'SELECT * FROM foods;'
+    const { sortBy = "id", order = "ASC" } = request.query
+    const allowedColumns = ["id", "dish_name", "rating"]
+    const allowedOrders = ["ASC", "DESC"]
+
+    const validColumn = allowedColumns.includes(sortBy) ? sortBy : "id"
+    const validOrder = allowedOrders.includes(order.toUpperCase()) ? order.toUpperCase() : "ASC"
+
+    const selectQuery = `SELECT * FROM foods ORDER BY ${validColumn} ${validOrder};`
     const resp = await db.all(selectQuery) 
     response.send(resp)
 })
-app.get("/restaurant",authenticateToken,async (request,response)=>{
-    const selectQry = `SELECT * FROM restaurant;`
+
+app.get("/restaurant", authenticateToken, async (request, response) => {
+    const { sortBy = "id", order = "ASC" } = request.query 
+    const allowedColumns = ["id", "place_name", "restaurant_rating"]
+    const allowedOrders = ["ASC", "DESC"]
+
+    const validColumn = allowedColumns.includes(sortBy) ? sortBy : "id"
+    const validOrder = allowedOrders.includes(order.toUpperCase()) ? order.toUpperCase() : "ASC"
+
+    const selectQry = `SELECT * FROM restaurant ORDER BY ${validColumn} ${validOrder};`
     const resp = await db.all(selectQry)
     response.send(resp)
 })
+
 app.get("/foodsnack",authenticateToken,async (request,response)=>{
     const selectQry = 'SELECT * FROM popularfood;'
     const resp = await db.all(selectQry);
     response.send(resp)
 })
+
+
+app.get("/fooditem", authenticateToken, async (request, response) => {
+    const { sortBy = "id", order = "ASC" } = request.query 
+    const allowedColumns = ["id", "title", "price"]
+    const allowedOrders = ["ASC", "DESC"]
+
+    const validColumn = allowedColumns.includes(sortBy) ? sortBy : "id"
+    const validOrder = allowedOrders.includes(order.toUpperCase()) ? order.toUpperCase() : "ASC"
+
+    const selectQuery = `SELECT * FROM fooditem ORDER BY ${validColumn} ${validOrder};`
+    const resp = await db.all(selectQuery) 
+    response.send(resp)
+})
+
+app.get('/fooditem/:id',authenticateToken,async (request,response)=>{
+     const {id} = request.params
+     const getFood = `SELECT * FROM fooditem WHERE id=${id};`
+     const getfooditem = await db.get(getFood) 
+     response.status(200)
+     response.send(getfooditem)
+})
+
+
+app.get('/dineout', authenticateToken, async (request, response) => {
+    const { sortBy = "id", order = "ASC" } = request.query
+    const allowedColumns = ["id", "title", "price"]
+    const allowedOrders = ["ASC", "DESC"]
+
+    const validColumn = allowedColumns.includes(sortBy) ? sortBy : "id"
+    const validOrder = allowedOrders.includes(order.toUpperCase()) ? order.toUpperCase() : "ASC"
+
+    const getDineOutItems = `SELECT * FROM dineout ORDER BY ${validColumn} ${validOrder};`
+    const resp = await db.all(getDineOutItems)
+    response.send(resp)
+})
+
+app.get('/dineout/:id',authenticateToken,async (request,response)=>{
+    const {id} = request.params 
+    const getDineOut = `SELECT * FROM dineout WHERE id=${id};` 
+    const getData = await db.get(getDineOut)
+    response.status(200) 
+    response.send(getData)
+})
+
+app.get('/similaritem',authenticateToken,async (request,response)=>{
+    const getitems = `SELECT * FROM similaritems;` 
+    const getitem = await db.all(getitems) 
+    response.send(getitem)
+})
+
 app.post("/login",async (request,response)=>{
     const {username,password} = request.body
     const getUser = `SELECT * FROM user WHERE username='${username}';`
@@ -155,28 +254,6 @@ app.post("/login",async (request,response)=>{
             response.send({jwtToken})
          }
     }
-})
-
-app.get('/fooditem/:id',authenticateToken,async (request,response)=>{
-     const {id} = request.params
-     const getFood = `SELECT * FROM fooditem WHERE id=${id};`
-     const getfooditem = await db.get(getFood) 
-     response.status(200)
-     response.send(getfooditem)
-})
-app.get('/dineout/:id',authenticateToken,async (request,response)=>{
-    const {id} = request.params 
-    const getDineOut = `SELECT * FROM dineout WHERE id=${id};` 
-    const getData = await db.get(getDineOut)
-    response.status(200) 
-    response.send(getData)
-})
-
-app.get('/similaritem',authenticateToken,async (request,response)=>{
-    
-    const getitems = `SELECT * FROM similaritems;` 
-    const getitem = await db.all(getitems) 
-    response.send(getitem)
 })
 
 app.get("/search-suggestions",authenticateToken, async (request, response) => {
@@ -236,3 +313,4 @@ app.get('/profile', authenticateToken, async (request, response) => {
         response.send({ error: error.message });
     }
 });
+
