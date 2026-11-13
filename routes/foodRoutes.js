@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   addFoodItem,
+  setFoodItemLocation,
   addDineOut,
   addFood,
   addFoodSnack,
@@ -16,12 +17,14 @@ const {
   getSearchSuggestions,
 } = require('../controllers/foodController');
 const authenticateToken = require('../middleware/authMiddleware');
+const requireAdminKey = require('../middleware/adminMiddleware');
 
-router.post('/food-item', addFoodItem);
-router.post('/dine-out', addDineOut);
-router.post('/food/', addFood);
-router.post('/foodsnack/', addFoodSnack);
-router.post('/similaritems', addSimilarItem);
+router.post('/food-item', requireAdminKey, addFoodItem);
+router.patch('/food-item/:id/location', requireAdminKey, setFoodItemLocation);
+router.post('/dine-out', requireAdminKey, addDineOut);
+router.post('/food/', requireAdminKey, addFood);
+router.post('/foodsnack/', requireAdminKey, addFoodSnack);
+router.post('/similaritems', requireAdminKey, addSimilarItem);
 
 router.get('/food', authenticateToken, getFood);
 router.get('/foodsnack', authenticateToken, getFoodSnack);

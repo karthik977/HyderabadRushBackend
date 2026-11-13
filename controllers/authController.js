@@ -1,48 +1,48 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { getDB } = require('../config/db');
+const { getJwtSecret } = require('../config/jwt');
 
 const signup = async (request, response) => {
   const db = getDB();
-  const { username, password } = request.body;
-  const hashedPassword = await bcrypt.hash(password, 10);
+  const { username, password } = request.body || {};
+  const normalizedUsername = typeof username === 'string' ? username.trim() : '';
 
-  const getSignedUser = `SELECT * FROM user WHERE username = ?;`;
-  const getSignedUserr = await db.get(getSignedUser, [username]);
-
-  if (getSignedUserr !== undefined) {
-    response.send('user already exists');
-  } else {
-    const insertUser = `INSERT INTO user (username, password) VALUES (?, ?);`;
-    await db.run(insertUser, [username, hashedPassword]);
-    response.send({ success: 'user successfully created' });
+  if (!normalizedUsername || typeof password !== 'string' || password.length < 8) {
+    return response.status(400).json({ error: 'Enter a username and a password with at least 8 characters' });
   }
-};
 
+  const existingUser = await db.get('SELECT id FROM user WHERE username = ? COLLATE NOCASE', [normalizedUsername]);
+  if (existingUser) {
+    return response.status(409).json({ error: 'That username is already registered' });
+  }
+
+  const hashedPassword = await bcrypt.hash(password, 10);
+  await db.run('INSERT INTO user (username, password) VALUES (?, ?)', [normalizedUsername, hashedPassword]);
+  const jwtToken = jwt.sign({ username: normalizedUsername }, getJwtSecret(), { expiresIn: '30d' });
+  return response.status(201).json({ success: true, message: 'User successfully created', jwtToken });
+};
 const login = async (request, response) => {
   const db = getDB();
-  const { username, password } = request.body;
+  const { username, password } = request.body || {};
+  const normalizedUsername = typeof username === 'string' ? username.trim() : '';
 
-  const getUser = `SELECT * FROM user WHERE username = ?;`;
-  const getUserr = await db.get(getUser, [username]);
-
-  if (getUserr === undefined) {
-    response.status(401);
-    response.send('Invalid User');
-  } else {
-    const isUser = await bcrypt.compare(password, getUserr.password);
-    if (isUser === false) {
-      response.status(401);
-      response.send('Invalid Password');
-    } else {
-      const payload = { username: username };
-      const jwtToken = jwt.sign(payload, 'SECRET');
-      response.status(200);
-      response.send({ jwtToken });
-    }
+  if (!normalizedUsername || typeof password !== 'string' || !password) {
+    return response.status(400).json({ error: 'Username and password are required' });
   }
-};
 
+  const user = await db.get(
+    'SELECT username, password FROM user WHERE username = ? COLLATE NOCASE',
+    [normalizedUsername]
+  );
+  const passwordMatches = user ? await bcrypt.compare(password, user.password) : false;
+  if (!passwordMatches) {
+    return response.status(401).json({ error: 'Username or password is incorrect' });
+  }
+
+  const jwtToken = jwt.sign({ username: user.username }, getJwtSecret(), { expiresIn: '30d' });
+  return response.status(200).json({ jwtToken });
+};
 const getProfile = async (request, response) => {
   const db = getDB();
   try {

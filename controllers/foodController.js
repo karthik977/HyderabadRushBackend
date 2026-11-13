@@ -1,11 +1,43 @@
 const { getDB } = require('../config/db');
+const { isValidCoordinatePair } = require('../utils/geo');
 
 const addFoodItem = async (request, response) => {
   const db = getDB();
-  const { fooditemimage1, fooditemimage2, fooditemimage3, fooditemimage4, title, description, price, cr } = request.body;
-  const insertQry = `INSERT INTO fooditem (fooditemimage1, fooditemimage2, fooditemimage3, fooditemimage4, title, description, price, cr) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`;
-  await db.run(insertQry, [fooditemimage1, fooditemimage2, fooditemimage3, fooditemimage4, title, description, price, cr]);
+  const { fooditemimage1, fooditemimage2, fooditemimage3, fooditemimage4, title, description, price, cr, latitude, longitude, rating } = request.body;
+  const hasCoordinates = latitude !== undefined || longitude !== undefined;
+  if (hasCoordinates && !isValidCoordinatePair(latitude, longitude)) {
+    return response.status(400).json({ success: false, message: 'Valid latitude and longitude must be provided together' });
+  }
+  if (rating !== undefined && (!Number.isFinite(Number(rating)) || Number(rating) < 0 || Number(rating) > 5)) {
+    return response.status(400).json({ success: false, message: 'Rating must be between 0 and 5' });
+  }
+  const insertQry = `INSERT INTO fooditem
+    (fooditemimage1, fooditemimage2, fooditemimage3, fooditemimage4, title, description, price, cr, latitude, longitude, rating)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`;
+  await db.run(insertQry, [
+    fooditemimage1, fooditemimage2, fooditemimage3, fooditemimage4, title, description, price, cr,
+    hasCoordinates ? latitude : null,
+    hasCoordinates ? longitude : null,
+    rating === undefined ? null : String(rating)
+  ]);
   response.send('fooditem inserted successfull!!! order and eat it');
+};
+
+const setFoodItemLocation = async (request, response) => {
+  const { latitude, longitude } = request.body;
+  const id = Number(request.params.id);
+  if (!Number.isInteger(id) || id <= 0 || !isValidCoordinatePair(latitude, longitude)) {
+    return response.status(400).json({ success: false, message: 'A valid item ID, latitude, and longitude are required' });
+  }
+
+  const result = await getDB().run(
+    'UPDATE fooditem SET latitude = ?, longitude = ? WHERE id = ?',
+    [latitude, longitude, id]
+  );
+  if (result.changes !== 1) {
+    return response.status(404).json({ success: false, message: 'Food item not found' });
+  }
+  return response.status(200).json({ success: true, message: 'Food item location updated' });
 };
 
 const addDineOut = async (request, response) => {
@@ -101,7 +133,10 @@ const getDineOut = async (request, response) => {
 const getDineOutById = async (request, response) => {
   const db = getDB();
   const { id } = request.params;
-  const getDineOutQuery = `SELECT * FROM dineout WHERE id = ?;`;
+  const getDineOutQuery = `SELECT dineout.*, restaurant.restaurant_rating
+    FROM dineout
+    LEFT JOIN restaurant ON restaurant.id = dineout.id
+    WHERE dineout.id = ?;`;
   const getData = await db.get(getDineOutQuery, [id]);
   response.status(200);
   response.send(getData);
@@ -143,6 +178,7 @@ const getSearchSuggestions = async (request, response) => {
 
 module.exports = {
   addFoodItem,
+  setFoodItemLocation,
   addDineOut,
   addFood,
   addFoodSnack,
