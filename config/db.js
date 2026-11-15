@@ -22,11 +22,13 @@ const initializeDB = async () => {
       payment_id TEXT,
       amount INTEGER NOT NULL,
       currency TEXT NOT NULL,
+      payment_method TEXT,
       status TEXT NOT NULL,
       address TEXT NOT NULL,
       items TEXT NOT NULL,
       created_at TEXT NOT NULL
     );`);
+    await ensureColumn(db, 'orders', 'payment_method', 'TEXT');
     await ensureColumn(db, 'restaurant', 'latitude', 'REAL');
     await ensureColumn(db, 'restaurant', 'longitude', 'REAL');
     await ensureColumn(db, 'fooditem', 'latitude', 'REAL');

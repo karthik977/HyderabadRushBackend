@@ -1,4 +1,5 @@
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { getDB } = require('../config/db');
 const { getJwtSecret } = require('../config/jwt');
@@ -18,7 +19,10 @@ const signup = async (request, response) => {
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
-  await db.run('INSERT INTO user (username, password) VALUES (?, ?)', [normalizedUsername, hashedPassword]);
+  await db.run(
+    'INSERT INTO user (id, username, password) VALUES (?, ?, ?)',
+    [crypto.randomUUID(), normalizedUsername, hashedPassword]
+  );
   const jwtToken = jwt.sign({ username: normalizedUsername }, getJwtSecret(), { expiresIn: '30d' });
   return response.status(201).json({ success: true, message: 'User successfully created', jwtToken });
 };
@@ -41,7 +45,7 @@ const login = async (request, response) => {
   }
 
   const jwtToken = jwt.sign({ username: user.username }, getJwtSecret(), { expiresIn: '30d' });
-  return response.status(200).json({ jwtToken });
+  return response.status(200).json({ success: true, jwtToken });
 };
 const getProfile = async (request, response) => {
   const db = getDB();
