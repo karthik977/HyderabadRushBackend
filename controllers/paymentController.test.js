@@ -3,11 +3,12 @@ const assert = require('node:assert/strict');
 const { open } = require('sqlite');
 const sqlite3 = require('sqlite3');
 const database = require('../config/db');
+const Razorpay = require('razorpay');
 
 let mockDatabase;
 database.getDB = () => mockDatabase;
 
-const { createCodOrder } = require('./paymentController');
+const { createOrder, createCodOrder } = require('./paymentController');
 
 const createResponse = () => ({
   statusCode: null,
@@ -20,6 +21,150 @@ const createResponse = () => ({
     this.body = body;
     return this;
   }
+});
+
+test('creates an online order with a server-priced cart and Razorpay order', async () => {
+  const statements = [];
+  const originalAddResources = Razorpay.prototype.addResources;
+  const previousKeyId = process.env.RAZORPAY_KEY_ID;
+  const previousKeySecret = process.env.RAZORPAY_KEY_SECRET;
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_example';
+  process.env.RAZORPAY_KEY_SECRET = 'test-secret';
+  Razorpay.prototype.addResources = function () {
+    this.orders = {
+      async create(order) {
+        assert.equal(order.amount, 3500);
+        assert.equal(order.currency, 'INR');
+        return { id: 'order_test_123', amount: order.amount, currency: order.currency };
+      }
+    };
+  };
+  mockDatabase = {
+    async get() {
+      return { id: 8, title: 'Chicken Biryani', price: 35 };
+    },
+    async run(sql, params) {
+      statements.push({ sql, params });
+      return { lastID: 42, changes: 1 };
+    }
+  };
+  const response = createResponse();
+
+  try {
+    await createOrder({
+      body: {
+        cartItems: [{ id: 8, catalogType: 'fooditem', quantity: 1 }],
+        deliveryAddress: 'Charminar, Hyderabad'
+      }
+    }, response);
+  } finally {
+    Razorpay.prototype.addResources = originalAddResources;
+    if (previousKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+    else process.env.RAZORPAY_KEY_ID = previousKeyId;
+    if (previousKeySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+    else process.env.RAZORPAY_KEY_SECRET = previousKeySecret;
+  }
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.success, true);
+  assert.equal(response.body.order.id, 'order_test_123');
+  assert.equal(response.body.orderDetails.amount, 35);
+  assert.match(statements[0].sql, /'PENDING'/);
+  assert.match(statements[1].sql, /razorpay_order_id = \? WHERE id = \?/);
+});
+
+test('returns a safe actionable response when Razorpay rejects its credentials', async () => {
+  const originalAddResources = Razorpay.prototype.addResources;
+  const previousKeyId = process.env.RAZORPAY_KEY_ID;
+  const previousKeySecret = process.env.RAZORPAY_KEY_SECRET;
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_example';
+  process.env.RAZORPAY_KEY_SECRET = 'test-secret';
+  let markedFailed = false;
+  Razorpay.prototype.addResources = function () {
+    this.orders = {
+      async create() {
+        const error = new Error('Authentication failed');
+        error.statusCode = 401;
+        throw error;
+      }
+    };
+  };
+  mockDatabase = {
+    async get() {
+      return { id: 8, title: 'Chicken Biryani', price: 35 };
+    },
+    async run(sql) {
+      if (sql.includes("SET status = 'FAILED'")) markedFailed = true;
+      return { lastID: 43 };
+    }
+  };
+  const response = createResponse();
+
+  try {
+    await createOrder({
+      body: {
+        cartItems: [{ id: 8, catalogType: 'fooditem', quantity: 1 }],
+        deliveryAddress: 'Charminar, Hyderabad'
+      }
+    }, response);
+  } finally {
+    Razorpay.prototype.addResources = originalAddResources;
+    if (previousKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+    else process.env.RAZORPAY_KEY_ID = previousKeyId;
+    if (previousKeySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+    else process.env.RAZORPAY_KEY_SECRET = previousKeySecret;
+  }
+
+  assert.equal(response.statusCode, 502);
+  assert.equal(response.body.message, 'The payment gateway rejected its configured credentials. Please contact support or choose cash on delivery.');
+  assert.equal(markedFailed, true);
+});
+
+test('includes the underlying error in non-production order failures', async () => {
+  const originalAddResources = Razorpay.prototype.addResources;
+  const previousKeyId = process.env.RAZORPAY_KEY_ID;
+  const previousKeySecret = process.env.RAZORPAY_KEY_SECRET;
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_example';
+  process.env.RAZORPAY_KEY_SECRET = 'test-secret';
+  process.env.NODE_ENV = 'development';
+  Razorpay.prototype.addResources = function () {
+    this.orders = {
+      async create() {
+        throw new Error('Payment provider network unavailable');
+      }
+    };
+  };
+  mockDatabase = {
+    async get() {
+      return { id: 8, title: 'Chicken Biryani', price: 35 };
+    },
+    async run() {
+      return { lastID: 44 };
+    }
+  };
+  const response = createResponse();
+
+  try {
+    await createOrder({
+      body: {
+        cartItems: [{ id: 8, catalogType: 'fooditem', quantity: 1 }],
+        deliveryAddress: 'Charminar, Hyderabad'
+      }
+    }, response);
+  } finally {
+    Razorpay.prototype.addResources = originalAddResources;
+    if (previousKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+    else process.env.RAZORPAY_KEY_ID = previousKeyId;
+    if (previousKeySecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+    else process.env.RAZORPAY_KEY_SECRET = previousKeySecret;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
+
+  assert.equal(response.statusCode, 500);
+  assert.equal(response.body.message, 'Unable to create payment order. Please try again.');
+  assert.equal(response.body.details, 'Payment provider network unavailable');
 });
 
 test('creates a COD order using database prices and returns order details', async () => {

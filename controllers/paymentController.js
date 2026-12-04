@@ -146,7 +146,20 @@ const createOrder = async (req, res) => {
     });
   } catch (error) {
     console.error('Razorpay order creation error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to create payment order' });
+    const isGatewayError = Number.isInteger(error.statusCode);
+    const message = error.message === 'Razorpay credentials are not configured'
+      ? 'Online payment is not configured on the server. Please choose cash on delivery or contact support.'
+      : error.statusCode === 401
+        ? 'The payment gateway rejected its configured credentials. Please contact support or choose cash on delivery.'
+        : isGatewayError
+          ? 'The payment gateway could not create your order. Please try again or choose cash on delivery.'
+          : 'Unable to create payment order. Please try again.';
+    const details = process.env.NODE_ENV === 'production' ? undefined : error.message;
+    return res.status(isGatewayError ? 502 : 500).json({
+      success: false,
+      message,
+      ...(details ? { details } : {})
+    });
   }
 };
 
