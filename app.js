@@ -15,6 +15,7 @@ const app = express();
 // Secure CORS configuration
 const allowedOrigins = [...new Set([
   ...(process.env.FRONTEND_URL || '').split(',').map(origin => origin.trim()).filter(Boolean),
+  'https://frontend-seven-theta-17.vercel.app',
   'http://localhost:3000'
 ])];
 
