@@ -80,3 +80,40 @@ test('reuses a restaurant row paired with a differently named dineout record', a
   assert.equal(await db.get('SELECT COUNT(*) AS count FROM restaurant').then(row => row.count), 6);
   await db.close();
 });
+
+test('migrates legacy similar-item tables before checkout queries them', async () => {
+  const db = await open({ filename: ':memory:', driver: sqlite3.Database });
+  try {
+    await db.exec(`
+      CREATE TABLE similaritems (
+        id INTEGER PRIMARY KEY,
+        fooditemimage1 TEXT,
+        title TEXT,
+        description TEXT,
+        originalprice TEXT,
+        price TEXT
+      );
+      INSERT INTO similaritems (id, fooditemimage1, title, originalprice, price)
+      VALUES (1, 'legacy-image.jpg', 'Legacy item', '50', '35');
+    `);
+
+    await database.migrateSimilarItemsSchema(db);
+    await database.migrateSimilarItemsSchema(db);
+
+    const item = await db.get(
+      'SELECT id, title, price, discountedprice, foodimage FROM similaritems WHERE id = 1'
+    );
+    assert.deepEqual(item, {
+      id: 1,
+      title: 'Legacy item',
+      price: '35',
+      discountedprice: null,
+      foodimage: null
+    });
+    const columns = await db.all('PRAGMA table_info(similaritems)');
+    assert.ok(columns.some(column => column.name === 'originalprice'));
+    assert.ok(columns.some(column => column.name === 'fooditemimage1'));
+  } finally {
+    await db.close();
+  }
+});

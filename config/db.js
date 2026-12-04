@@ -34,6 +34,7 @@ const initializeDB = async () => {
     await ensureColumn(db, 'fooditem', 'latitude', 'REAL');
     await ensureColumn(db, 'fooditem', 'longitude', 'REAL');
     await ensureColumn(db, 'fooditem', 'rating', 'VARCHAR(50)');
+    await migrateSimilarItemsSchema(db);
     await seedCatalog(db);
     console.log('Database initialized successfully.');
     return db;
@@ -50,5 +51,10 @@ const ensureColumn = async (database, table, column, definition) => {
   }
 };
 
+const migrateSimilarItemsSchema = async database => {
+  await ensureColumn(database, 'similaritems', 'foodimage', 'TEXT');
+  await ensureColumn(database, 'similaritems', 'discountedprice', 'TEXT');
+};
+
 const getDB = () => db;
-module.exports = { initializeDB, getDB };
+module.exports = { initializeDB, getDB, migrateSimilarItemsSchema };
